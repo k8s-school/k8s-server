@@ -1,6 +1,29 @@
 # Thin wrapper around OpenTofu + Ansible. Pick the flavor on the command line:
 #   make up FLAVOR=otel
 # Run `make` (or `make help`) to list the available targets.
+
+# Machine file: machines/<NAME>.mk records what a named machine is (FLAVOR,
+# SIZE, SCW_PROFILE...), so `make up NAME=fink-dev` needs nothing else. It is
+# read only when NAME is given; the command line still overrides each value.
+# A SCW_PROFILE exported in the shell that disagrees with the file is an error:
+# it means the operator believes they are on another account.
+SHELL_SCW_PROFILE := $(if $(filter environment,$(origin SCW_PROFILE)),$(SCW_PROFILE))
+ifdef NAME
+MACHINE_FILE := $(wildcard machines/$(NAME).mk)
+ifneq ($(MACHINE_FILE),)
+include $(MACHINE_FILE)
+ifneq ($(SHELL_SCW_PROFILE),)
+ifneq ($(SHELL_SCW_PROFILE),$(SCW_PROFILE))
+$(error SCW_PROFILE=$(SHELL_SCW_PROFILE) in the shell, but $(MACHINE_FILE) says $(SCW_PROFILE): unset it or fix the file)
+endif
+endif
+endif
+endif
+# tofu, packer, ansible and scw all pick the account from it.
+ifdef SCW_PROFILE
+export SCW_PROFILE
+endif
+
 FLAVOR ?= otel
 ZONE ?= fr-par-1
 SSH_USER ?= root
@@ -46,12 +69,23 @@ WAVE ?= 4
 #   make provision FLAVOR=openshift NAME=fink-dev
 NAME ?= $(FLAVOR)
 
+# Credentials come from a scw profile only (SCW_PROFILE, else active_profile).
+# Keys exported in the environment would override the profile behind its back:
+# the account no longer matches the profile name the tofu workspace is derived
+# from, and scw prints an "overridden by the environment" warning on stdout
+# that breaks every `scw ... -o json | jq` below.
+SCW_ENV_KEYS := $(strip $(foreach v,SCW_ACCESS_KEY SCW_SECRET_KEY SCW_DEFAULT_PROJECT_ID SCW_DEFAULT_ORGANIZATION_ID,$(if $($(v)),$(v))))
+ifneq ($(SCW_ENV_KEYS),)
+$(error $(SCW_ENV_KEYS) set in the environment: unset them and select the account with 'export SCW_PROFILE=<profile>' instead)
+endif
+
 # One OpenTofu state per Scaleway account: the workspace is named after the scw
-# profile in use (SCW_PROFILE, else the config's active_profile). The profile
+# profile in use (SCW_PROFILE, from the shell or the machine file, else the
+# config's active_profile; make 4.3 does not pass exports to $(shell)). The profile
 # 'default' keeps the historical 'default' workspace; any other one gets its
 # own, which TF_WORKSPACE creates on first apply. Without this, switching
 # profile would point tofu at resources of another account.
-WORKSPACE := $(or $(shell scw config info -o json 2>/dev/null | jq -r '.ProfileName // empty'),default)
+WORKSPACE := $(or $(SCW_PROFILE),$(shell scw config info -o json 2>/dev/null | jq -r '.ProfileName // empty'),default)
 TOFU = TF_WORKSPACE=$(WORKSPACE) tofu
 # Where the local backend keeps that workspace's state, read by `make status`.
 STATE_FILE := $(TOFU_DIR)/$(if $(filter default,$(WORKSPACE)),terraform.tfstate,terraform.tfstate.d/$(WORKSPACE)/terraform.tfstate)
@@ -71,7 +105,7 @@ IMAGE_TAG = name=$(NAME)
 IMAGE_IDS = scw instance image list zone=$(ZONE) -o json | jq -r --arg t "$(IMAGE_TAG)" --arg legacy "flavor=$(NAME)" '.[] | select((.tags // []) | index($$t) or index($$legacy)) | .id'
 
 .DEFAULT_GOAL := help
-.PHONY: help init check-tfvars create-image up dns down configure provision precreate ssh ip ip-reserve fqdn fmt validate delete-image delete-ip delete-dns status \
+.PHONY: help init check-tfvars check-owner create-image up dns down configure provision precreate ssh ip ip-reserve fqdn fmt validate delete-image delete-ip delete-dns status \
         cluster cluster-dispatch cluster-list cluster-ssh cluster-down
 
 help: ## Show this help (default target)
@@ -119,7 +153,32 @@ create-image: ## Build the golden Scaleway image with Packer (locally)
 	  echo "Nothing to copy: 'make up FLAVOR=$(FLAVOR) NAME=$(NAME)' resolves it by tag automatically."; \
 	fi
 
-up: check-tfvars ## Create/update the VM + reserved IP, and write the Ansible inventory
+# One state per scw profile holds one server: applying another NAME over it
+# would destroy that server (its image differs) to boot this one. Refuse, and
+# print what to clean. A reserved IP left by another NAME (server already
+# down) is reused on purpose — sessions share it, and its DNS record — so it
+# only gets a notice.
+STATE_ATTR = $$(jq -r '.resources[]? | select(.type=="$(1)") | .instances[0].attributes.$(2) // empty' $(STATE_FILE) 2>/dev/null)
+
+check-owner:
+	@srv=$(call STATE_ATTR,scaleway_instance_server,name); \
+	if [ -n "$$srv" ] && [ "$$srv" != "$(NAME)" ]; then \
+	  echo "ERROR: the tofu state of profile '$(WORKSPACE)' already holds server '$$srv'."; \
+	  echo "'make up NAME=$(NAME)' would DESTROY it to boot '$(NAME)' (one server per scw profile)."; \
+	  echo "Save what you need on '$$srv', then clean it up:"; \
+	  if [ -f "machines/$$srv.mk" ]; then down="make down NAME=$$srv"; else down="make down NAME=$$srv FLAVOR=$(FLAVOR)"; fi; \
+	  echo "  $$down    # destroy the server, keep its IP"; \
+	  echo "  make delete-ip NAME=$$srv    # optional: release its reserved IP too"; \
+	  echo "Or run '$(NAME)' on another account: SCW_PROFILE=<profile>."; \
+	  exit 1; \
+	fi; \
+	ip=$(call STATE_ATTR,scaleway_instance_ip,address); \
+	tag=$(call STATE_ATTR,scaleway_instance_ip,tags[0]); \
+	if [ -n "$$tag" ] && [ "$$tag" != "$(NAME)" ]; then \
+	  echo "Note: reusing reserved IP $$ip, left by '$$tag' (retagged '$(NAME)')."; \
+	fi
+
+up: check-tfvars check-owner ## Create/update the VM + reserved IP, and write the Ansible inventory
 	@ids=$$($(IMAGE_IDS)); n=$$(printf '%s\n' "$$ids" | grep -c .); \
 	if [ "$$n" -gt 1 ]; then \
 	  echo "ERROR: $$n images are tagged '$(IMAGE_TAG)' — cannot pick one:"; \

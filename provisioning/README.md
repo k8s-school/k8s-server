@@ -24,22 +24,19 @@ make                    # or: make help
 ```
 
 Pick the flavor with `FLAVOR=` (`k8s` | `cks` | `openshift` | `otel`, default `otel`).
-Scaleway credentials come from the environment, like the `scw` CLI:
-
-```bash
-export SCW_ACCESS_KEY=... SCW_SECRET_KEY=... SCW_DEFAULT_PROJECT_ID=...
-```
-
-To take them from a `scw` profile, select the profile **before** reading the
-keys, in a separate statement. In `export SCW_PROFILE=csan SCW_ACCESS_KEY=$(scw config get access-key)`,
-the shell expands `$(...)` before `SCW_PROFILE` is set: the keys come from the
-active profile, and Packer and OpenTofu work in that other account.
+Scaleway credentials come from a profile of `~/.config/scw/config.yaml`:
+`scw`, Packer and OpenTofu all read it. Pick the account per shell with
+`SCW_PROFILE` (without it, the config's `active_profile`, else the keys at the
+top of the file, i.e. the `default` profile):
 
 ```bash
 export SCW_PROFILE=csan
-export SCW_ACCESS_KEY=$(scw config get access-key) SCW_SECRET_KEY=$(scw config get secret-key) \
-       SCW_DEFAULT_PROJECT_ID=$(scw config get default-project-id)
 ```
+
+Do **not** export `SCW_ACCESS_KEY`, `SCW_SECRET_KEY`, `SCW_DEFAULT_PROJECT_ID`
+or `SCW_DEFAULT_ORGANIZATION_ID`: they would override the profile silently, so
+the tofu workspace (named after the profile) would no longer match the account.
+`make` refuses to run while any of them is set.
 
 When it creates a new server, `make up` drops the old SSH host key of the server IP from `~/.ssh/known_hosts`:
 a reserved IP keeps its address from one VM to the next, and the stale key would
@@ -109,6 +106,18 @@ that does not reveal it:
 SCW_PROFILE=csan make create-image FLAVOR=openshift NAME=fink-dev
 SCW_PROFILE=csan make provision    FLAVOR=openshift NAME=fink-dev
 ```
+
+A machine that lives on its own (not a training session) gets a
+`machines/<NAME>.mk` file recording its `FLAVOR`, `SCW_PROFILE` (and `SIZE`,
+`NB_USERS` if needed). `NAME=` alone then selects all of it:
+
+```bash
+make create-image NAME=fink-dev   # machines/fink-dev.mk: openshift, account csan
+make up           NAME=fink-dev
+```
+
+The command line still overrides any value of the file. A `SCW_PROFILE`
+exported in the shell that disagrees with the file stops `make`.
 
 The OpenTofu state of the VM and of the lab clusters is kept **per scw profile**:
 the workspace is named after `SCW_PROFILE` (else the config's `active_profile`),
