@@ -10,6 +10,14 @@
     name: [git, curl, bash-completion, jq, tree, binutils]
     state: present
 
+# `script` gives k8s-school-labs/ci/mdlab.py a pseudo-terminal to replay the
+# lab pages. Debian ships it in bsdutils (essential), Fedora splits it out.
+- name: Install script (Fedora)
+  ansible.builtin.dnf:
+    name: util-linux-script
+    state: present
+  when: ansible_facts['os_family'] == "RedHat"
+
 - name: Install Go
   ansible.builtin.unarchive:
     src: "https://go.dev/dl/go{{ go_version }}.linux-amd64.tar.gz"
