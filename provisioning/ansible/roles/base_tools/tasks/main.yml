@@ -26,36 +26,45 @@
     creates: /usr/local/go/bin/go
 
 # ktbx (k8s-school toolbox) — installed first so it can provision kubectl/helm
-# below. TODO: pin to a release asset instead of building.
+# below. Pinned (ktbx_version): '@latest' skips the pre-releases ciux tags, and the
+# versioned binary lets a version bump reinstall it. TODO: pin to a release asset
+# instead of building.
 - name: Install ktbx
   ansible.builtin.shell: |
     set -euo pipefail
-    go install github.com/k8s-school/ktbx@latest
-    install -m 0555 "$(go env GOPATH)/bin/ktbx" /usr/local/bin/ktbx
+    go install github.com/k8s-school/ktbx@{{ ktbx_version }}
+    install -m 0555 "$(go env GOPATH)/bin/ktbx" /usr/local/bin/ktbx-{{ ktbx_version }}
   args:
-    creates: /usr/local/bin/ktbx
+    creates: /usr/local/bin/ktbx-{{ ktbx_version }}
     executable: /bin/bash # pipefail is a bashism; default /bin/sh (dash) rejects it
   environment:
     PATH: "/usr/local/go/bin:{{ ansible_facts['env'].PATH }}"
 
+- name: Point ktbx at the pinned version
+  ansible.builtin.file:
+    src: /usr/local/bin/ktbx-{{ ktbx_version }}
+    dest: /usr/local/bin/ktbx
+    state: link
+    force: true
+
 # kubectl + helm + kind all come from ktbx (same tool + pinned versions as the
-# k8s-school CI stack: kubectl v1.30.0, helm v3.16.2, kind v0.31.0). ktbx installs
-# into /usr/local/bin (system-wide) and is version-idempotent; the `creates`
-# guard also skips the task once the binary exists.
+# k8s-school CI stack: kubectl v1.35.11, i.e. the kind v0.31.0 node image, helm
+# v3.16.2, kind v0.31.0). ktbx installs into /usr/local/bin (system-wide) and is
+# version-idempotent: no 'creates' guard, so that a ktbx bump upgrades them.
 - name: Install kubectl (via ktbx)
   ansible.builtin.command: /usr/local/bin/ktbx install kubectl
-  args:
-    creates: /usr/local/bin/kubectl
+  register: ktbx_kubectl
+  changed_when: "'already installed' not in ktbx_kubectl.stdout"
 
 - name: Install helm (via ktbx)
   ansible.builtin.command: /usr/local/bin/ktbx install helm
-  args:
-    creates: /usr/local/bin/helm
+  register: ktbx_helm
+  changed_when: "'already installed' not in ktbx_helm.stdout"
 
 - name: Install kind (via ktbx)
   ansible.builtin.command: /usr/local/bin/ktbx install kind
-  args:
-    creates: /usr/local/bin/kind
+  register: ktbx_kind
+  changed_when: "'already installed' not in ktbx_kind.stdout"
 
 # ink — k8s-school's assertion helper. Not a convenience: the k8s-advanced and
 # finops labs call it directly (labs/2_authorization/ci.sh and friends), so

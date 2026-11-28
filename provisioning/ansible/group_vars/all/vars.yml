@@ -24,6 +24,8 @@ password_salt: "{{ vault_password_salt }}"
 # kubectl, helm and kind versions are owned by ktbx (ktbx install ...) to match
 # the k8s-school CI stack; only Go is pinned here.
 go_version: "1.23.0"
+# ktbx release (ciux tag in the ktbx repo); it pins kubectl, helm and kind.
+ktbx_version: "v1.1.8-rc0"
 
 # Client-side tooling that used to live in the `ktbx desk` container image
 # (ktbx/_desk/Dockerfile). The container was there to give a homogeneous
