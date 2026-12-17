@@ -21,8 +21,8 @@ training_action: "crc"
 
 # crc (OpenShift Local), run by the trainer account — see roles/training/tasks/crc.yml.
 # Versions were in bootstrap/env.sh.
-crc_version: "2.61.0"
-ocp_version: "4.21.19"
+crc_version: "2.64.0"
+ocp_version: "4.22.14"
 # Fedora 44 library that oc-mirror gets as libgpgme.so.11.
 crc_libgpgme: /usr/lib64/libgpgme.so.45
 # Gitignored, personal to a Red Hat account: dropped at the repo root by the operator.
